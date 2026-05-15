@@ -1,0 +1,871 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>隔空钢琴 · Air Piano</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body {
+  background: #0a0a0f;
+  color: #e0e0e8;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  overflow: hidden;
+  user-select: none;
+}
+#app { width: 100vw; height: 100vh; position: relative; }
+
+/* 顶部状态栏 */
+#topbar {
+  position: absolute; top: 0; left: 0; right: 0; z-index: 20;
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 12px 20px;
+  background: rgba(10,10,20,0.80);
+  backdrop-filter: blur(8px);
+  border-bottom: 0.5px solid rgba(255,255,255,0.08);
+}
+#topbar .title { font-size: 16px; font-weight: 500; color: #fff; letter-spacing: 0.5px; }
+#topbar .title span { color: #7b7fff; }
+#status-badge {
+  font-size: 12px; padding: 4px 10px; border-radius: 20px;
+  border: 0.5px solid rgba(255,255,255,0.15); color: #aaa;
+  display: flex; align-items: center; gap: 6px;
+}
+#status-badge .dot { width: 7px; height: 7px; border-radius: 50%; background: #555; transition: background 0.3s; }
+#status-badge.ok .dot { background: #4ade80; box-shadow: 0 0 6px #4ade80; }
+#status-badge.ok { color: #ccc; }
+#status-badge.err .dot { background: #ef4444; }
+#status-badge.err { color: #fca5a5; }
+
+/* 音符展示 */
+#note-display {
+  position: absolute; top: 60px; left: 50%; transform: translateX(-50%);
+  z-index: 20; display: flex; gap: 10px; pointer-events: none;
+}
+.note-pill {
+  background: rgba(123,127,255,0.25);
+  border: 0.5px solid rgba(123,127,255,0.5);
+  border-radius: 20px; padding: 4px 14px;
+  font-size: 13px; color: #a5b4fc;
+  animation: noteIn 0.15s ease, noteFade 0.8s 0.3s ease forwards;
+  font-weight: 500;
+}
+@keyframes noteIn { from { transform: scale(0.7); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+@keyframes noteFade { from { opacity: 1; } to { opacity: 0; transform: translateY(-10px); } }
+
+/* 统计 */
+#stats { position: absolute; top: 60px; right: 20px; z-index: 20; display: flex; flex-direction: column; gap: 6px; pointer-events: none; }
+.stat-item { font-size: 11px; color: rgba(255,255,255,0.4); text-align: right; }
+.stat-item span { color: rgba(255,255,255,0.7); font-weight: 500; }
+
+/* 主舞台 */
+#stage { width: 100%; height: 100%; position: relative; }
+#webcam {
+  position: absolute; top: 0; left: 0;
+  width: 100%; height: 100%; object-fit: cover;
+  transform: scaleX(-1); opacity: 0; pointer-events: none;
+}
+#overlay-canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; }
+
+/* 底部控制区 */
+#controls {
+  position: absolute; bottom: 0; left: 0; right: 0; z-index: 20;
+  display: flex; align-items: center; justify-content: center; gap: 10px;
+  padding: 12px 24px; flex-wrap: wrap;
+  background: rgba(10,10,20,0.85); backdrop-filter: blur(8px);
+  border-top: 0.5px solid rgba(255,255,255,0.08);
+}
+.ctrl-btn {
+  background: rgba(255,255,255,0.06); border: 0.5px solid rgba(255,255,255,0.15);
+  border-radius: 10px; color: #ccc; font-size: 13px;
+  padding: 7px 14px; cursor: pointer;
+  transition: background 0.2s, color 0.2s, border-color 0.2s; white-space: nowrap;
+}
+.ctrl-btn:hover { background: rgba(255,255,255,0.12); color: #fff; }
+.ctrl-btn.active { background: rgba(123,127,255,0.2); border-color: rgba(123,127,255,0.5); color: #a5b4fc; }
+.ctrl-btn.primary { background: rgba(123,127,255,0.25); border-color: rgba(123,127,255,0.6); color: #c7d2fe; }
+.ctrl-btn.primary:hover { background: rgba(123,127,255,0.4); color: #fff; }
+label.ctrl-label { font-size: 12px; color: #888; }
+input[type=range] { -webkit-appearance: none; width: 90px; height: 3px; background: rgba(255,255,255,0.15); border-radius: 2px; outline: none; cursor: pointer; }
+input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 14px; border-radius: 50%; background: #7b7fff; cursor: pointer; }
+
+/* 启动遮罩 */
+#start-overlay {
+  position: absolute; inset: 0; z-index: 50;
+  background: rgba(8,8,16,0.96);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 20px;
+  padding: 24px;
+}
+#start-overlay h1 { font-size: 30px; font-weight: 500; color: #fff; letter-spacing: 1px; }
+#start-overlay h1 span { color: #7b7fff; }
+#start-overlay p { font-size: 14px; color: #666; max-width: 400px; text-align: center; line-height: 1.7; }
+#start-btn {
+  background: rgba(123,127,255,0.3); border: 0.5px solid rgba(123,127,255,0.7);
+  border-radius: 14px; color: #c7d2fe; font-size: 15px;
+  padding: 12px 36px; cursor: pointer; transition: background 0.2s;
+}
+#start-btn:hover { background: rgba(123,127,255,0.5); color: #fff; }
+#start-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.feat-list { display: flex; gap: 16px; flex-wrap: wrap; justify-content: center; }
+.feat {
+  background: rgba(255,255,255,0.04); border: 0.5px solid rgba(255,255,255,0.1);
+  border-radius: 12px; padding: 12px 16px; font-size: 13px; color: #888;
+  text-align: center; min-width: 110px;
+}
+.feat .ic { font-size: 22px; display: block; margin-bottom: 5px; }
+.feat .lb { color: #aaa; font-weight: 500; }
+
+/* 加载中 */
+#loading-overlay {
+  position: absolute; inset: 0; z-index: 45;
+  background: rgba(8,8,16,0.95);
+  display: none; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+}
+#loading-overlay.show { display: flex; }
+.spinner { width: 36px; height: 36px; border: 2px solid rgba(123,127,255,0.2); border-top-color: #7b7fff; border-radius: 50%; animation: spin 0.8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+#load-text { font-size: 14px; color: #888; }
+#load-detail { font-size: 12px; color: #555; max-width: 360px; text-align: center; }
+
+/* 错误遮罩 */
+#error-overlay {
+  position: absolute; inset: 0; z-index: 48;
+  background: rgba(8,8,16,0.97);
+  display: none; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+  padding: 24px;
+}
+#error-overlay.show { display: flex; }
+#error-overlay h2 { color: #f87171; font-size: 20px; font-weight: 500; }
+#error-overlay p { color: #888; font-size: 14px; max-width: 420px; text-align: center; line-height: 1.7; }
+#error-msg {
+  color: #fca5a5; font-size: 13px;
+  background: rgba(239,68,68,0.1); border: 0.5px solid rgba(239,68,68,0.3);
+  border-radius: 10px; padding: 10px 16px; max-width: 480px; text-align: center; line-height: 1.6;
+}
+#retry-btn {
+  background: rgba(123,127,255,0.3); border: 0.5px solid rgba(123,127,255,0.7);
+  border-radius: 10px; color: #c7d2fe; font-size: 14px;
+  padding: 10px 28px; cursor: pointer; transition: background 0.2s;
+}
+#retry-btn:hover { background: rgba(123,127,255,0.5); }
+
+/* 手势提示 */
+#gesture-hint {
+  position: absolute; bottom: 95px; left: 50%; transform: translateX(-50%);
+  z-index: 18; font-size: 12px; color: rgba(255,255,255,0.35);
+  pointer-events: none; text-align: center; line-height: 1.8;
+}
+</style>
+</head>
+<body>
+<div id="app">
+
+  <div id="topbar">
+    <div class="title">隔空钢琴 <span>Air Piano</span></div>
+    <div id="status-badge">
+      <div class="dot"></div>
+      <span id="status-text">未启动</span>
+    </div>
+  </div>
+
+  <div id="note-display"></div>
+
+  <div id="stats">
+    <div class="stat-item">已弹音符 <span id="note-count">0</span></div>
+    <div class="stat-item">当前音区 <span id="octave-display">C4</span></div>
+  </div>
+
+  <div id="gesture-hint">
+    请将手放入摄像头画面中<br>确保光线充足，手部完整可见
+  </div>
+
+  <div id="stage">
+    <video id="webcam" autoplay muted playsinline></video>
+    <canvas id="overlay-canvas"></canvas>
+  </div>
+
+  <div id="controls">
+    <label class="ctrl-label">音量</label>
+    <input type="range" id="volume-slider" min="0" max="100" value="70" />
+    <span id="octave-ctrl" style="font-size:13px;color:#7b7fff;font-weight:500;margin-left:10px">A0–C8 · 88键完整钢琴</span>
+    <button class="ctrl-btn active" id="btn-show-cam">显示摄像头</button>
+    <button class="ctrl-btn active" id="btn-show-skeleton">显示骨骼</button>
+    <button class="ctrl-btn" id="btn-sustain">延音</button>
+    <button class="ctrl-btn primary" id="btn-restart">重新启动</button>
+  </div>
+
+  <!-- 启动遮罩 -->
+  <div id="start-overlay">
+    <h1>隔空 <span>钢琴</span></h1>
+    <p>用摄像头追踪双手，指尖触碰屏幕琴键即可隔空演奏。<br>建议使用 Chrome 浏览器，确保光线充足。</p>
+    <div class="feat-list">
+      <div class="feat"><span class="ic">&#9995;</span><span class="lb">手部追踪</span><br>MediaPipe</div>
+      <div class="feat"><span class="ic">&#127929;</span><span class="lb">钢琴合成</span><br>Web Audio</div>
+      <div class="feat"><span class="ic">&#9889;</span><span class="lb">实时响应</span><br>低延迟</div>
+    </div>
+    <button id="start-btn">开启摄像头 · 开始演奏</button>
+    <p style="font-size:12px;color:#555">请允许浏览器访问摄像头权限</p>
+  </div>
+
+  <!-- 加载中 -->
+  <div id="loading-overlay">
+    <div class="spinner"></div>
+    <div id="load-text">正在启动…</div>
+    <div id="load-detail"></div>
+  </div>
+
+  <!-- 错误提示 -->
+  <div id="error-overlay">
+    <h2>启动失败</h2>
+    <div id="error-msg"></div>
+    <p id="error-help"></p>
+    <button id="retry-btn">重试</button>
+  </div>
+
+</div>
+
+<script>
+// ============================================================
+//  工具函数
+// ============================================================
+function setStatus(text, type) {
+  var badge = document.getElementById('status-badge');
+  var st = document.getElementById('status-text');
+  st.textContent = text;
+  badge.classList.remove('ok', 'err');
+  if (type === 'ok') badge.classList.add('ok');
+  if (type === 'err') badge.classList.add('err');
+}
+
+function showLoading(text, detail) {
+  document.getElementById('loading-overlay').classList.add('show');
+  document.getElementById('load-text').textContent = text || '';
+  document.getElementById('load-detail').textContent = detail || '';
+}
+function hideLoading() {
+  document.getElementById('loading-overlay').classList.remove('show');
+}
+
+function showError(msg, help) {
+  hideLoading();
+  document.getElementById('error-overlay').classList.add('show');
+  document.getElementById('error-msg').textContent = msg || '';
+  document.getElementById('error-help').textContent = help || '';
+  setStatus('错误', 'err');
+}
+function hideError() {
+  document.getElementById('error-overlay').classList.remove('show');
+}
+
+function log(msg) {
+  console.log('[AirPiano] ' + msg);
+}
+
+// ============================================================
+//  音频引擎
+// ============================================================
+var NOTE_NAMES = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+function midiToName(midi) {
+  return NOTE_NAMES[midi % 12] + (Math.floor(midi / 12) - 1);
+}
+function midiToFreq(midi) {
+  return 440 * Math.pow(2, (midi - 69) / 12);
+}
+
+var audioCtx = null;
+var masterGain = null;
+
+function initAudio() {
+  if (audioCtx) return;
+  audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  masterGain = audioCtx.createGain();
+  masterGain.gain.value = 0.7;
+  masterGain.connect(audioCtx.destination);
+  log('AudioContext 初始化完成，采样率=' + audioCtx.sampleRate);
+}
+
+function playNote(midiNote) {
+  initAudio();
+  if (audioCtx.state === 'suspended') audioCtx.resume();
+
+  var freq = midiToFreq(midiNote);
+  var t = audioCtx.currentTime;
+
+  var noteGain = audioCtx.createGain();
+  noteGain.connect(masterGain);
+
+  var osc1 = audioCtx.createOscillator();
+  osc1.type = 'triangle';
+  osc1.frequency.value = freq;
+  var g1 = audioCtx.createGain(); g1.gain.value = 0.5;
+  osc1.connect(g1); g1.connect(noteGain);
+
+  var osc2 = audioCtx.createOscillator();
+  osc2.type = 'sine';
+  osc2.frequency.value = freq * 2;
+  var g2 = audioCtx.createGain(); g2.gain.value = 0.2;
+  osc2.connect(g2); g2.connect(noteGain);
+
+  var osc3 = audioCtx.createOscillator();
+  osc3.type = 'sine';
+  osc3.frequency.value = freq * 3;
+  var g3 = audioCtx.createGain(); g3.gain.value = 0.08;
+  osc3.connect(g3); g3.connect(noteGain);
+
+  // ADSR
+  noteGain.gain.setValueAtTime(0, t);
+  noteGain.gain.linearRampToValueAtTime(0.55, t + 0.008);
+  noteGain.gain.exponentialRampToValueAtTime(0.25, t + 0.15);
+  noteGain.gain.exponentialRampToValueAtTime(0.001, t + 2.0);
+
+  osc1.start(t); osc1.stop(t + 2.2);
+  osc2.start(t); osc2.stop(t + 2.2);
+  osc3.start(t); osc3.stop(t + 2.2);
+}
+
+function setVolume(v) {
+  if (masterGain) masterGain.gain.value = v;
+}
+
+// ============================================================
+//  钢琴键盘 – 核心重写
+//  使用预计算方式，每帧重新计算所有键的屏幕坐标
+// ============================================================
+//
+// 每个八度有 7 个白键、5 个黑键：
+//   白键: C D E F G A B
+//   黑键: C#(在C和D之间) D#(在D和E之间)
+//         F#(在F和G之间) G#(在G和A之间) A#(在A和B之间)
+// 白键序列索引：0=C, 1=D, 2=E, 3=F, 4=G, 5=A, 6=B
+
+// 每个半音对应的白键前缀索引（即该半音前面有几个白键）
+var SEMI_WHITE_PREFIX = [0, 0, 1, 1, 2, 3, 3, 4, 4, 5, 5, 6];
+// semi:     0  1  2  3  4  5  6  7  8  9  10 11
+//           C  C# D  D# E  F  F# G  G# A  A# B
+
+var currentOctaveBase = 21; // A0 (MIDI 21 = 钢琴最低音)
+// 完整88键: A0(21) ~ C8(108), 共52白键+36黑键
+// 布局: 8个完整八度(96键) + 起始A0,A0#,B0(3键) + 结尾C8(1键) = 但我们用8个八度从C开始再补齐
+// 简化方案: 直接用 semi 0~11 × 8个八度 = 96键，然后裁到88键
+// 更简单: 用完整的7.25八度布局，手动枚举88键
+
+var NUM_WHITE_KEYS = 52; // 88键钢琴有52个白键
+var pianoOffsetX = 0;    // 不再需要滚动
+
+// 每个键的数据：{ midi, name, isBlack, semi, oct }
+var keyList = [];
+
+// 运行时的键矩形列表（每帧根据 canvas 尺寸重新计算）
+var keyRects = []; // [{ midi, name, isBlack, x, y, w, h }, ...]
+var pressedKeys = {};
+var keyAnim = {};
+
+// 88键钢琴: A0(MIDI 21) ~ C8(MIDI 108)
+// 白键: A0 B0 | C1 D1 E1 F1 G1 A1 B1 | C2 ... | C8 (共52个白键)
+// 黑键: A0# B0# | C1# D1# F1# G1# A1# | ... (共36个黑键)
+function buildKeyList() {
+  keyList = [];
+  // 遍历 MIDI 21~108
+  for (var midi = 21; midi <= 108; midi++) {
+    var semi = midi % 12;
+    var isBlack = [1,3,6,8,10].indexOf(semi) >= 0; // C#,D#,F#,G#,A#
+    keyList.push({
+      midi: midi,
+      name: NOTE_NAMES[semi] + (Math.floor(midi / 12) - 1),
+      isBlack: isBlack,
+      semi: semi,
+      oct: Math.floor((midi - 21) / 12)
+    });
+  }
+}
+
+// 根据当前 canvas 尺寸计算所有键的屏幕矩形
+// 88键全部显示: 52个白键均分宽度, 黑键叠在白键上
+function computeKeyRects() {
+  var W = canvas.width;
+  var H = canvas.height;
+
+  // 钢琴区域 – 占满宽度，高度加大
+  var pianoH = Math.min(H * 0.48, 380);
+  var pianoY = H - pianoH;
+
+  // 52个白键均分屏幕宽度
+  var kw = W / NUM_WHITE_KEYS;   // 每个白键宽度
+  var blackW = kw * 0.58;         // 黑键宽度（比白键窄）
+  var blackH = pianoH * 0.62;     // 黑键高度
+
+  keyRects = [];
+  var whiteIdx = 0; // 当前是第几个白键
+
+  for (var i = 0; i < keyList.length; i++) {
+    var k = keyList[i];
+    if (!k.isBlack) {
+      // 白键
+      keyRects.push({
+        midi: k.midi,
+        name: k.name,
+        isBlack: false,
+        x: whiteIdx * kw,
+        y: pianoY,
+        w: kw,
+        h: pianoH
+      });
+      whiteIdx++;
+    } else {
+      // 黑键 – 位于该半音前面的白键右侧
+      // 前面有多少个白键 = SEMI_WHITE_PREFIX[semi] + 前面完整八度数*7 + 起始偏移
+      // A0是白键索引0, B0是1, C1是2 ...
+      // MIDI 21=A0(白键0), 23=B0(白键1), 24=C1(白键2)
+      // 对于midi, 前面白键数:
+      var prefixWhite = countWhitesBefore(k.midi);
+      var bx = prefixWhite * kw + kw - blackW / 2;
+      keyRects.push({
+        midi: k.midi,
+        name: k.name,
+        isBlack: true,
+        x: bx,
+        y: pianoY,
+        w: blackW,
+        h: blackH
+      });
+    }
+  }
+  keyRects.pianoY = pianoY;
+  keyRects.pianoH = pianoH;
+  return keyRects;
+}
+
+// 计算某个MIDI音符前面有多少个白键（用于黑键定位）
+function countWhitesBefore(midi) {
+  var count = 0;
+  for (var m = 21; m < midi; m++) {
+    var s = m % 12;
+    if ([1,3,6,8,10].indexOf(s) < 0) count++; // 不是黑键就是白键
+  }
+  return count;
+}
+
+// 命中测试：先测黑键再测白键
+function hitTest(px, py) {
+  computeKeyRects();
+  if (!keyRects.length) return null;
+  if (py < keyRects.pianoY) return null;
+
+  // 先检测黑键
+  for (var i = 0; i < keyRects.length; i++) {
+    var r = keyRects[i];
+    if (!r.isBlack) continue;
+    if (px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h) {
+      return r.midi;
+    }
+  }
+  // 再检测白键
+  for (var j = 0; j < keyRects.length; j++) {
+    var r2 = keyRects[j];
+    if (r2.isBlack) continue;
+    if (px >= r2.x && px <= r2.x + r2.w && py >= r2.y && py <= r2.y + r2.h) {
+      return r2.midi;
+    }
+  }
+  return null;
+}
+
+// ============================================================
+//  Canvas & 绘制
+// ============================================================
+var canvas = document.getElementById('overlay-canvas');
+var ctx = canvas.getContext('2d');
+var video = document.getElementById('webcam');
+
+function resizeCanvas() {
+  canvas.width = window.innerWidth;
+  canvas.height = window.innerHeight;
+  computeKeyRects();
+}
+window.addEventListener('resize', resizeCanvas);
+resizeCanvas();
+
+function drawPiano() {
+  var W = canvas.width;
+  var H = canvas.height;
+
+  computeKeyRects();
+  if (keyRects.length === 0) return;
+
+  var pianoY = keyRects.pianoY;
+  var pianoH = keyRects.pianoH;
+
+  // 钢琴背景
+  ctx.fillStyle = 'rgba(5,5,18,0.94)';
+  ctx.fillRect(0, pianoY - 4, W, pianoH + 6);
+  ctx.strokeStyle = 'rgba(123,127,255,0.4)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(0, pianoY);
+  ctx.lineTo(W, pianoY);
+  ctx.stroke();
+
+  // ---- 绘制所有白键 ----
+  for (var i = 0; i < keyRects.length; i++) {
+    var r = keyRects[i];
+    if (r.isBlack) continue;
+
+    var isActive = !!pressedKeys[r.midi];
+    var anim = keyAnim[r.midi] || 0;
+    var glow = isActive ? 1 : anim;
+
+    // 键体颜色
+    if (glow > 0) {
+      ctx.fillStyle = 'rgba(190,180,255,' + Math.min(0.92, 0.6 * glow) + ')';
+    } else {
+      ctx.fillStyle = 'rgba(250,252,255,0.96)';
+    }
+
+    // 圆角白键
+    ctx.beginPath();
+    var cr = 6;
+    ctx.moveTo(r.x + 1, pianoY + 1);
+    ctx.lineTo(r.x + 1, pianoY + r.h - cr);
+    ctx.quadraticCurveTo(r.x + 1, pianoY + r.h, r.x + 1 + cr, pianoY + r.h);
+    ctx.lineTo(r.x + r.w - 1 - cr, pianoY + r.h);
+    ctx.quadraticCurveTo(r.x + r.w - 1, pianoY + r.h, r.x + r.w - 1, pianoY + r.h - cr);
+    ctx.lineTo(r.x + r.w - 1, pianoY + 1);
+    ctx.closePath();
+    ctx.fill();
+
+    // 边框
+    ctx.strokeStyle = glow > 0 ? 'rgba(130,120,220,0.6)' : 'rgba(90,90,120,0.3)';
+    ctx.lineWidth = 0.5;
+    ctx.stroke();
+
+    // 音符标签
+    ctx.fillStyle = glow > 0 ? 'rgba(70,45,200,0.95)' : 'rgba(75,75,105,0.65)';
+    ctx.font = 'bold ' + Math.max(7, r.w * 0.28) + 'px -apple-system,sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'bottom';
+    ctx.fillText(r.name, r.x + r.w / 2, pianoY + r.h - 5);
+  }
+
+  // ---- 绘制所有黑键（在白键之上） ----
+  for (var j = 0; j < keyRects.length; j++) {
+    var b = keyRects[j];
+    if (!b.isBlack) continue;
+
+    var isActiveB = !!pressedKeys[b.midi];
+    var animB = keyAnim[b.midi] || 0;
+    var glowB = isActiveB ? 1 : animB;
+
+    ctx.fillStyle = glowB > 0 ? 'rgba(145,125,245,0.96)' : 'rgba(12,12,22,0.98)';
+    ctx.beginPath();
+    var br = 4;
+    ctx.moveTo(b.x + br, pianoY);
+    ctx.lineTo(b.x + b.w - br, pianoY);
+    ctx.quadraticCurveTo(b.x + b.w, pianoY, b.x + b.w, pianoY + br);
+    ctx.lineTo(b.x + b.w, pianoY + b.h);
+    ctx.lineTo(b.x, pianoY + b.h);
+    ctx.lineTo(b.x, pianoY + br);
+    ctx.quadraticCurveTo(b.x, pianoY, b.x + br, pianoY);
+    ctx.closePath();
+    ctx.fill();
+
+    if (isActiveB) {
+      ctx.strokeStyle = 'rgba(210,200,255,0.7)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+  }
+}
+
+// ============================================================
+//  手部骨骼绘制
+// ============================================================
+var FINGERTIP_IDS = [4, 8, 12, 16, 20];
+
+var HAND_CONNECTIONS = [
+  [0,1],[1,2],[2,3],[3,4],
+  [0,5],[5,6],[6,7],[7,8],
+  [5,9],[9,10],[10,11],[11,12],
+  [9,13],[13,14],[14,15],[15,16],
+  [13,17],[17,18],[18,19],[19,20],
+  [0,17]
+];
+
+function drawHandSkeleton(landmarks, W, H) {
+  if (!landmarks || landmarks.length < 21) return;
+  ctx.lineCap = 'round';
+
+  // 连线
+  ctx.strokeStyle = 'rgba(123,127,255,0.6)';
+  ctx.lineWidth = 1.5;
+  for (var c = 0; c < HAND_CONNECTIONS.length; c++) {
+    var a = HAND_CONNECTIONS[c][0];
+    var b = HAND_CONNECTIONS[c][1];
+    var pa = landmarks[a], pb = landmarks[b];
+    if (!pa || !pb) continue;
+    ctx.beginPath();
+    ctx.moveTo((1 - pa.x) * W, pa.y * H);
+    ctx.lineTo((1 - pb.x) * W, pb.y * H);
+    ctx.stroke();
+  }
+
+  // 关键点
+  for (var i = 0; i < landmarks.length; i++) {
+    var lm = landmarks[i];
+    if (!lm) continue;
+    var x = (1 - lm.x) * W, y = lm.y * H;
+    var isTip = FINGERTIP_IDS.indexOf(i) >= 0;
+    ctx.beginPath();
+    ctx.arc(x, y, isTip ? 6 : 3, 0, Math.PI * 2);
+    ctx.fillStyle = isTip ? 'rgba(250,200,80,0.95)' : 'rgba(180,170,255,0.85)';
+    ctx.fill();
+  }
+}
+
+// ============================================================
+//  全局状态
+// ============================================================
+var showCam = true;
+var showSkeleton = true;
+var noteCount = 0;
+var sustainOn = false;
+var handsResults = null;
+var appRunning = false;
+var prevKeys = {};
+
+buildKeyList();
+computeKeyRects();
+
+// ============================================================
+//  UI 控件
+// ============================================================
+document.getElementById('volume-slider').addEventListener('input', function(e) {
+  setVolume(e.target.value / 100);
+});
+
+document.getElementById('btn-show-cam').addEventListener('click', function() {
+  showCam = !showCam;
+  this.classList.toggle('active', showCam);
+  video.style.opacity = showCam ? '1' : '0';
+});
+
+document.getElementById('btn-show-skeleton').addEventListener('click', function() {
+  showSkeleton = !showSkeleton;
+  this.classList.toggle('active', showSkeleton);
+});
+
+document.getElementById('btn-sustain').addEventListener('click', function() {
+  sustainOn = !sustainOn;
+  this.classList.toggle('active', sustainOn);
+});
+
+function updateOctaveUI() {
+  document.getElementById('octave-ctrl').textContent = 'A0\u2013C8 \u00B7 88键完整钢琴';
+  document.getElementById('octave-display').textContent = '88键';
+}
+updateOctaveUI();
+
+document.getElementById('btn-restart').addEventListener('click', function() { location.reload(); });
+document.getElementById('retry-btn').addEventListener('click', function() { location.reload(); });
+
+function showNotePopup(name) {
+  var el = document.createElement('div');
+  el.className = 'note-pill'; el.textContent = name;
+  document.getElementById('note-display').appendChild(el);
+  setTimeout(function() { el.remove(); }, 1300);
+}
+
+// ============================================================
+//  渲染循环
+// ============================================================
+function renderFrame() {
+  if (!appRunning) return;
+  var W = canvas.width, H = canvas.height;
+
+  ctx.clearRect(0, 0, W, H);
+
+  // 摄像头
+  if (showCam && video.readyState >= 2) {
+    ctx.save();
+    ctx.translate(W, 0); ctx.scale(-1, 1);
+    ctx.globalAlpha = 0.7;
+    ctx.drawImage(video, 0, 0, W, H);
+    ctx.globalAlpha = 1;
+    ctx.restore();
+  } else if (!showCam) {
+    ctx.fillStyle = '#08080e';
+    ctx.fillRect(0, 0, W, H);
+  }
+
+  // 钢琴
+  drawPiano();
+
+  // 手部追踪 & 碰撞
+  var currentKeys = {};
+
+  if (handsResults && handsResults.multiHandLandmarks) {
+    var numHands = handsResults.multiHandLandmarks.length;
+    setStatus(numHands > 0 ? '检测到 ' + numHands + ' 只手' : '等待手部出现', numHands > 0 ? 'ok' : null);
+
+    for (var h = 0; h < numHands; h++) {
+      var landmarks = handsResults.multiHandLandmarks[h];
+
+      if (showSkeleton) drawHandSkeleton(landmarks, W, H);
+
+      for (var f = 0; f < FINGERTIP_IDS.length; f++) {
+        var lm = landmarks[FINGERTIP_IDS[f]];
+        if (!lm) continue;
+        var fx = (1 - lm.x) * W;
+        var fy = lm.y * H;
+
+        // 光晕
+        if (showSkeleton) {
+          var grad = ctx.createRadialGradient(fx, fy, 0, fx, fy, 16);
+          grad.addColorStop(0, 'rgba(250,200,80,0.45)');
+          grad.addColorStop(1, 'rgba(250,200,80,0)');
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(fx, fy, 16, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        var hit = hitTest(fx, fy);
+        if (hit !== null) currentKeys[hit] = true;
+      }
+    }
+  } else {
+    setStatus('等待手部追踪数据...', null);
+  }
+
+  // 新按下
+  var mk = Object.keys(currentKeys);
+  for (var m = 0; m < mk.length; m++) {
+    var mn = parseInt(mk[m]);
+    if (!prevKeys[mn]) {
+      if (!pressedKeys[mn]) {
+        pressedKeys[mn] = true;
+        keyAnim[mn] = 1.0;
+        playNote(mn);
+        noteCount++;
+        document.getElementById('note-count').textContent = noteCount;
+        showNotePopup(midiToName(mn));
+      }
+    }
+  }
+  // 释放
+  var pk = Object.keys(prevKeys);
+  for (var p = 0; p < pk.length; p++) {
+    if (!currentKeys[parseInt(pk[p])]) delete pressedKeys[parseInt(pk[p])];
+  }
+  prevKeys = {};
+  var ck = Object.keys(currentKeys);
+  for (var c = 0; c < ck.length; c++) prevKeys[parseInt(ck[c])] = true;
+
+  // 动画衰减
+  var ak = Object.keys(keyAnim);
+  for (var a = 0; a < ak.length; a++) {
+    var an = parseInt(ak[a]);
+    if (!pressedKeys[an]) {
+      keyAnim[an] -= 0.06;
+      if (keyAnim[an] <= 0) delete keyAnim[an];
+    }
+  }
+
+  requestAnimationFrame(renderFrame);
+}
+
+// ============================================================
+//  MediaPipe 加载
+// ============================================================
+function loadScript(src, timeoutMs) {
+  return new Promise(function(resolve, reject) {
+    if (document.querySelector('script[src="' + src + '"]')) { resolve(); return; }
+    var s = document.createElement('script');
+    s.src = src; s.crossOrigin = 'anonymous';
+    var timer = setTimeout(function() { reject(new Error('加载超时: ' + src)); }, timeoutMs || 15000);
+    s.onload = function() { clearTimeout(timer); resolve(); };
+    s.onerror = function() { clearTimeout(timer); reject(new Error('无法加载: ' + src)); };
+    document.head.appendChild(s);
+  });
+}
+
+async function ensureMediaPipe() {
+  if (typeof Hands !== 'undefined' && typeof Camera !== 'undefined') {
+    log('MediaPipe 已就绪'); return;
+  }
+  var cdns = ['https://cdn.jsdelivr.net/npm', 'https://unpkg.com'];
+  for (var i = 0; i < cdns.length; i++) {
+    var cdn = cdns[i];
+    try {
+      log('尝试 CDN: ' + cdn);
+      showLoading('正在加载手部追踪模型...', '来源: ' + cdn);
+      await loadScript(cdn + '/@mediapipe/camera_utils@0.3/camera_utils.js', 12000);
+      await loadScript(cdn + '/@mediapipe/drawing_utils@0.3/drawing_utils.js', 12000);
+      await loadScript(cdn + '/@mediapipe/hands@0.4/hands.js', 12000);
+      log('MediaPipe 加载成功 (' + cdn + ')');
+      return;
+    } catch(e) { log('CDN ' + cdn + ' 失败: ' + e.message); }
+  }
+  throw new Error(
+    '无法加载 MediaPipe。\n\n建议：使用 Chrome 浏览器，关闭广告拦截插件，确认可访问 jsdelivr.net 或 unpkg.com'
+  );
+}
+
+// ============================================================
+//  启动
+// ============================================================
+async function startApp() {
+  var startBtn = document.getElementById('start-btn');
+  startBtn.disabled = true;
+  document.getElementById('start-overlay').style.display = 'none';
+  hideError();
+  showLoading('正在启动...');
+
+  try {
+    await ensureMediaPipe();
+    if (typeof Hands === 'undefined') throw new Error('Hands 类未定义');
+
+    showLoading('正在访问摄像头...', '请点击允许授权摄像头');
+    var stream = await navigator.mediaDevices.getUserMedia({
+      video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' },
+      audio: false,
+    });
+    video.srcObject = stream;
+    await new Promise(function(res) { video.onloadedmetadata = res; });
+    video.play();
+    log('摄像头已启动');
+
+    showLoading('正在初始化手部追踪...');
+    var hands = new Hands({ locateFile: function(f) {
+      return 'https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4/' + f;
+    }});
+    hands.setOptions({
+      maxNumHands: 2, modelComplexity: 1,
+      minDetectionConfidence: 0.6, minTrackingConfidence: 0.5
+    });
+    hands.onResults(function(results) {
+      handsResults = results;
+    });
+    var cam = new Camera(video, {
+      onFrame: async function() { await hands.send({ image: video }); },
+      width: 640, height: 480
+    });
+    await cam.start();
+    log('MediaPipe 已启动');
+
+    hideLoading();
+    setStatus('就绪 - 请将手放入画面', 'ok');
+    initAudio();
+    appRunning = true;
+    renderFrame();
+
+  } catch(err) {
+    console.error(err);
+    showError(err.message, '请检查摄像头权限和网络后点击重试。');
+    startBtn.disabled = false;
+  }
+}
+
+document.getElementById('start-btn').addEventListener('click', startApp);
+</script>
+</body>
+</html>
